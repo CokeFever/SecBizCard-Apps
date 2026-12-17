@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
@@ -464,11 +465,15 @@ class _ScanCardScreenState extends ConsumerState<ScanCardScreen>
     final d = ((degrees % 360) + 360) % 360;
     if (d == 0) return path;
     try {
-      final bytes = await File(path).readAsBytes();
-      final decoded = img.decodeImage(bytes);
-      if (decoded == null) return null;
-      final rotated = img.copyRotate(decoded, angle: d);
-      await File(path).writeAsBytes(img.encodeJpg(rotated, quality: 90));
+      final rotatedBytes = await Isolate.run(() async {
+        final bytes = await File(path).readAsBytes();
+        final decoded = img.decodeImage(bytes);
+        if (decoded == null) return null;
+        final rotated = img.copyRotate(decoded, angle: d);
+        return img.encodeJpg(rotated, quality: 90);
+      });
+      if (rotatedBytes == null) return null;
+      await File(path).writeAsBytes(rotatedBytes);
       return path;
     } catch (e) {
       debugPrint('[Scan] orientation rotate failed: $e');
@@ -476,15 +481,20 @@ class _ScanCardScreenState extends ConsumerState<ScanCardScreen>
     }
   }
 
-  /// Decodes [path] just far enough to read its pixel dimensions. Used to seed
-  /// manual-crop over the STATE 2 image (its size differs from the raw frame).
-  /// Returns null on failure (caller falls back to the native-reported size).
+  /// Decodes [path] off the main isolate just far enough to read its pixel
+  /// dimensions. Used to seed manual-crop over the STATE 2 image (its size
+  /// differs from the raw frame). Returns null on failure (caller falls back to
+  /// the native-reported size).
   Future<Size?> _imagePixelSize(String path) async {
     try {
-      final bytes = await File(path).readAsBytes();
-      final decoded = img.decodeImage(bytes);
-      if (decoded == null) return null;
-      return Size(decoded.width.toDouble(), decoded.height.toDouble());
+      final dims = await Isolate.run(() async {
+        final bytes = await File(path).readAsBytes();
+        final decoded = img.decodeImage(bytes);
+        if (decoded == null) return null;
+        return (decoded.width.toDouble(), decoded.height.toDouble());
+      });
+      if (dims == null) return null;
+      return Size(dims.$1, dims.$2);
     } catch (e) {
       debugPrint('[Scan] image size decode failed: $e');
       return null;

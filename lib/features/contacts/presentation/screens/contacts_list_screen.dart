@@ -12,19 +12,67 @@ import 'package:secbizcard/generated/l10n/app_localizations.dart';
 final contactsSearchQueryProvider = StateProvider<String>((ref) => '');
 final contactsSearchModeProvider = StateProvider<bool>((ref) => false);
 
+/// Returns true if [contact] matches [rawQuery] across all searchable text
+/// fields: primary identity (`displayName`, `company`, `title`, `department`),
+/// contact details (`email`, `phone`, `mobile`, `address`, `website`), and
+/// every `customFields` entry (including `altName`, `altTitle`, `altCompany`,
+/// `fax`, `altPhone`, `altAddress`, `taxId`, `notes`, etc.).
+///
+/// When [rawQuery] contains digits, phone/mobile/customField values are also
+/// matched on digits-only so separator-free queries (e.g. `0912345678`) match
+/// formatted numbers (`0912-345-678` / `0912 345 678`).
+bool contactMatchesQuery(UserProfile contact, String rawQuery) {
+  final query = rawQuery.trim().toLowerCase();
+  if (query.isEmpty) return true;
+
+  final candidates = <String?>[
+    contact.displayName,
+    contact.company,
+    contact.title,
+    contact.department,
+    contact.email,
+    contact.phone,
+    contact.mobile,
+    contact.address,
+    contact.website,
+    ...contact.customFields.values,
+  ];
+
+  for (final value in candidates) {
+    if (value != null && value.toLowerCase().contains(query)) {
+      return true;
+    }
+  }
+
+  final queryDigits = query.replaceAll(RegExp(r'\D'), '');
+  if (queryDigits.isNotEmpty) {
+    final numericCandidates = <String?>[
+      contact.phone,
+      contact.mobile,
+      ...contact.customFields.values,
+    ];
+    for (final value in numericCandidates) {
+      if (value == null || value.isEmpty) continue;
+      final valueDigits = value.replaceAll(RegExp(r'\D'), '');
+      if (valueDigits.contains(queryDigits)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 /// The contacts actually shown in the list: raw saved contacts filtered by the
 /// current search query and sorted alphabetically. Both the list AND the
 /// select-all action consume this, so "select all" always matches exactly what
 /// the user sees (no raw-vs-filtered mismatch).
 final filteredContactsProvider = Provider<List<UserProfile>>((ref) {
   final raw = ref.watch(savedContactsProvider).valueOrNull ?? const [];
-  final query = ref.watch(contactsSearchQueryProvider).toLowerCase();
-  final filtered = raw.where((c) {
-    if (query.isEmpty) return true;
-    return c.displayName.toLowerCase().contains(query) ||
-        (c.company?.toLowerCase().contains(query) ?? false) ||
-        (c.title?.toLowerCase().contains(query) ?? false);
-  }).toList()
+  final query = ref.watch(contactsSearchQueryProvider);
+  final filtered = raw
+      .where((c) => contactMatchesQuery(c, query))
+      .toList()
     ..sort((a, b) => a.displayName.compareTo(b.displayName));
   return filtered;
 });

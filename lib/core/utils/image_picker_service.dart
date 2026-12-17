@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fpdart/fpdart.dart';
@@ -63,35 +64,35 @@ class ImagePickerService {
     }
   }
 
-  /// Compresses an image to reduce file size
+  /// Compresses an image off the main isolate to reduce file size.
   Future<Either<Failure, File>> compressImage(File imageFile) async {
     try {
-      // Read the image
-      final bytes = await imageFile.readAsBytes();
-      final image = img.decodeImage(bytes);
+      final path = imageFile.path;
+      final compressed = await Isolate.run(() async {
+        final bytes = await File(path).readAsBytes();
+        final image = img.decodeImage(bytes);
+        if (image == null) return null;
 
-      if (image == null) {
+        // Resize if needed (max 1024x1024)
+        img.Image resized = image;
+        if (image.width > 1024 || image.height > 1024) {
+          resized = img.copyResize(
+            image,
+            width: image.width > image.height ? 1024 : null,
+            height: image.height > image.width ? 1024 : null,
+          );
+        }
+
+        return img.encodeJpg(resized, quality: 85);
+      });
+
+      if (compressed == null) {
         return left(const GeneralFailure('Failed to decode image'));
       }
 
-      // Resize if needed (max 1024x1024)
-      img.Image resized = image;
-      if (image.width > 1024 || image.height > 1024) {
-        resized = img.copyResize(
-          image,
-          width: image.width > image.height ? 1024 : null,
-          height: image.height > image.width ? 1024 : null,
-        );
-      }
-
-      // Compress as JPEG with 85% quality
-      final compressed = img.encodeJpg(resized, quality: 85);
-
-      // Save to temporary file
+      // Save to temporary file (single reusable path to avoid temp-dir accumulation)
       final tempDir = await getTemporaryDirectory();
-      final tempFile = File(
-        '${tempDir.path}/compressed_${DateTime.now().millisecondsSinceEpoch}.jpg',
-      );
+      final tempFile = File('${tempDir.path}/compressed_upload.jpg');
       await tempFile.writeAsBytes(compressed);
 
       return right(tempFile);

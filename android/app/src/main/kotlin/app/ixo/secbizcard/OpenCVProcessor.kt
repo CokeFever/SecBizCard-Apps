@@ -739,18 +739,25 @@ class OpenCVProcessor {
 
     private fun saveMatAsJpeg(mat: Mat, outputPath: String) {
         val bitmap = Bitmap.createBitmap(mat.cols(), mat.rows(), Bitmap.Config.ARGB_8888)
-        Utils.matToBitmap(mat, bitmap)
-        val out = FileOutputStream(File(outputPath))
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
-        out.flush()
-        out.close()
+        try {
+            Utils.matToBitmap(mat, bitmap)
+            FileOutputStream(File(outputPath)).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                out.flush()
+            }
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     private fun loadMatWithExif(path: String): Mat? {
+        var bitmap: Bitmap? = null
         try {
-            val bitmap = BitmapFactory.decodeFile(path) ?: return null
+            bitmap = BitmapFactory.decodeFile(path) ?: return null
             val src = Mat()
             Utils.bitmapToMat(bitmap, src)
+            bitmap.recycle()
+            bitmap = null
 
             val exif = android.media.ExifInterface(path)
             val orientation = exif.getAttributeInt(
@@ -770,6 +777,8 @@ class OpenCVProcessor {
         } catch (e: Exception) {
             e.printStackTrace()
             return null
+        } finally {
+            bitmap?.recycle()
         }
     }
 

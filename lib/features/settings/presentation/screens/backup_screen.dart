@@ -678,14 +678,15 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
   /// A single-field prompt for the magic word used during restore. Returns the
   /// normalized word, or null if cancelled. Enforces length 8-16. [hadLocalWord]
   /// selects the body (D4a): a stored word that cannot decrypt vs no stored word.
-  Future<String?> _askForMagicWord(bool hadLocalWord) {
+  Future<String?> _askForMagicWord(bool hadLocalWord) async {
     final l10n = AppLocalizations.of(context)!;
     final controller = TextEditingController();
     bool obscure = true;
     final promptBody = hadLocalWord
         ? l10n.magicWordRestorePromptBodyWrongWord
         : l10n.magicWordRestorePromptBodyNoWord;
-    return showDialog<String>(
+    try {
+      return await showDialog<String>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setLocal) {
@@ -736,6 +737,9 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
         },
       ),
     );
+    } finally {
+      Future<void>.delayed(const Duration(milliseconds: 500), controller.dispose);
+    }
   }
 
   @override
@@ -1079,7 +1083,9 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
     final wordController = TextEditingController();
     bool obscure = true;
 
-    final confirmed = await showDialog<String>(
+    final String? confirmed;
+    try {
+      confirmed = await showDialog<String>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setLocal) {
@@ -1182,6 +1188,9 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
         },
       ),
     );
+    } finally {
+      Future<void>.delayed(const Duration(milliseconds: 500), wordController.dispose);
+    }
 
     if (confirmed == null || !mounted) return;
     await _applyMagicWord(confirmed);

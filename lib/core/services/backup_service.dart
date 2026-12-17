@@ -297,12 +297,19 @@ class BackupService {
       final existingNewHomeId = newHomeSearch.match((l) => null, (r) => r);
 
       onPhase?.call(BackupPhase.uploading);
-      final uploadResult = await _driveRepo.uploadBackup(
-        tempFile,
-        _backupFileName,
-        existingFileId: existingNewHomeId,
-        parentFolderId: folderId,
-      );
+      final Either<Failure, String> uploadResult;
+      try {
+        uploadResult = await _driveRepo.uploadBackup(
+          tempFile,
+          _backupFileName,
+          existingFileId: existingNewHomeId,
+          parentFolderId: folderId,
+        );
+      } finally {
+        if (await tempFile.exists()) {
+          await tempFile.delete().catchError((_) => tempFile);
+        }
+      }
 
       // 6.5 Migration: if a legacy root file exists but the new home did not
       // yet have one, delete the root file ONLY AFTER the new-home upload

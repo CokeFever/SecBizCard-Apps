@@ -552,20 +552,20 @@ import ImageIO
   /// Rotate a UIImage 90° clockwise (matches Android's Core.ROTATE_90_CLOCKWISE)
   private func rotateUIImage90CW(_ image: UIImage) -> UIImage {
     let size = CGSize(width: image.size.height, height: image.size.width)
-    UIGraphicsBeginImageContextWithOptions(size, false, image.scale)
-    guard let context = UIGraphicsGetCurrentContext() else { return image }
-    
-    context.translateBy(x: size.width / 2, y: size.height / 2)
-    context.rotate(by: .pi / 2)
-    image.draw(in: CGRect(
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = image.scale
+    format.opaque = false
+    let renderer = UIGraphicsImageRenderer(size: size, format: format)
+    return renderer.image { ctx in
+      let context = ctx.cgContext
+      context.translateBy(x: size.width / 2, y: size.height / 2)
+      context.rotate(by: .pi / 2)
+      image.draw(in: CGRect(
         x: -image.size.width / 2,
         y: -image.size.height / 2,
         width: image.size.width,
         height: image.size.height
-    ))
-    
-    let rotated = UIGraphicsGetImageFromCurrentImageContext() ?? image
-    UIGraphicsEndImageContext()
-    return rotated
+      ))
+    }
   }
 }

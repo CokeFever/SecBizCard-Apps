@@ -5,11 +5,18 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 import org.opencv.android.OpenCVLoader
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private val CHANNEL_HCE = "app.ixo.secbizcard/hce"
     private val CHANNEL_OPENCV = "app.ixo.secbizcard/opencv"
     private val ocvProcessor = OpenCVProcessor()
+    private val ocvExecutor = Executors.newSingleThreadExecutor()
+
+    override fun onDestroy() {
+        ocvExecutor.shutdown()
+        super.onDestroy()
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         if (OpenCVLoader.initDebug()) {
@@ -49,19 +56,29 @@ class MainActivity : FlutterActivity() {
                 val tuning = call.argument<Map<*, *>>("tuning")
 
                 if (inputPath != null && outputPath != null) {
-                    // New args (imageGuideRect, previewAspectUsed) sit in
-                    // positions 5-6, before tuning — see OpenCVProcessor
-                    // signature. The differing types make a wrong-slot order a
-                    // compile error (the intended guardrail).
-                    val resultMap = ocvProcessor.processBusinessCard(
-                        inputPath, outputPath, isVertical, guideRect,
-                        imageGuideRect, previewAspectUsed, tuning
-                    )
-                    val success = resultMap["success"] as Boolean
-                    if (success) {
-                        result.success(resultMap)
-                    } else {
-                        result.error("PROCESSING_FAILED", "Could not detect card or process image", null)
+                    ocvExecutor.execute {
+                        try {
+                            // New args (imageGuideRect, previewAspectUsed) sit in
+                            // positions 5-6, before tuning — see OpenCVProcessor
+                            // signature. The differing types make a wrong-slot order a
+                            // compile error (the intended guardrail).
+                            val resultMap = ocvProcessor.processBusinessCard(
+                                inputPath, outputPath, isVertical, guideRect,
+                                imageGuideRect, previewAspectUsed, tuning
+                            )
+                            val success = resultMap["success"] as Boolean
+                            runOnUiThread {
+                                if (success) {
+                                    result.success(resultMap)
+                                } else {
+                                    result.error("PROCESSING_FAILED", "Could not detect card or process image", null)
+                                }
+                            }
+                        } catch (e: Exception) {
+                            runOnUiThread {
+                                result.error("PROCESSING_ERROR", e.message ?: "Unexpected OpenCV error", null)
+                            }
+                        }
                     }
                 } else {
                     result.error("INVALID_ARGUMENT", "Path is null", null)
@@ -74,8 +91,18 @@ class MainActivity : FlutterActivity() {
                 val tuning = call.argument<Map<*, *>>("tuning")
                 
                 if (inputPath != null && outputPath != null && points != null) {
-                    val success = ocvProcessor.manualCrop(inputPath, points, outputPath, isVertical, tuning)
-                    result.success(success)
+                    ocvExecutor.execute {
+                        try {
+                            val success = ocvProcessor.manualCrop(inputPath, points, outputPath, isVertical, tuning)
+                            runOnUiThread {
+                                result.success(success)
+                            }
+                        } catch (e: Exception) {
+                            runOnUiThread {
+                                result.error("PROCESSING_ERROR", e.message ?: "Unexpected OpenCV error", null)
+                            }
+                        }
+                    }
                 } else {
                     result.error("INVALID_ARGUMENT", "Args missing", null)
                 }
