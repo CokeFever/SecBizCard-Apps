@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
+import 'package:firebase_app_check/firebase_app_check.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fpdart/fpdart.dart';
@@ -60,10 +62,27 @@ HandshakeRepository handshakeRepository(Ref ref) {
   );
 }
 
+Future<void> _defaultRefreshAuthTokens() async {
+  try {
+    await FirebaseAuth.instance.currentUser?.getIdToken(true);
+  } catch (_) {
+    // Best-effort: continue so App Check refresh or retry can still run.
+  }
+  try {
+    await FirebaseAppCheck.instance.getToken(true);
+  } catch (_) {
+    // Best-effort: continue even if App Check refresh fails.
+  }
+}
+
 class HandshakeRepository {
   final FirebaseFunctions _functions;
+  final Future<void> Function() _refreshAuthTokens;
 
-  HandshakeRepository(this._functions);
+  HandshakeRepository(
+    this._functions, {
+    Future<void> Function()? refreshAuthTokens,
+  }) : _refreshAuthTokens = refreshAuthTokens ?? _defaultRefreshAuthTokens;
 
   /// Creates a handshake session and returns the deep-link URL (with 6-char
   /// hash) plus the session id. The authoritative expiry is read separately
@@ -103,8 +122,19 @@ class HandshakeRepository {
         return right(HandshakeSession(url: url, sessionId: sessionId));
       } on FirebaseFunctionsException catch (e) {
         lastError = e;
-        // Only retry transient/connectivity errors; fail fast on real errors
-        // (auth, invalid-argument, etc.) so we don't hide a genuine problem.
+        // After a long idle or cold resume on iOS/Android, the cached Auth ID
+        // token (1h TTL) or App Check attestation token can be stale on the
+        // first call, producing `unauthenticated: Unauthenticated`. Force-refresh
+        // both tokens once and retry before surfacing an error to the user.
+        if (e.code == 'unauthenticated' && attempt < maxAttempts - 1) {
+          await _refreshAuthTokens();
+          await Future<void>.delayed(
+            Duration(milliseconds: 400 + attempt * 500),
+          );
+          continue;
+        }
+        // Only retry transient/connectivity errors; fail fast on other errors
+        // (invalid-argument, permission-denied, etc.).
         final isTransient = transientCodes.contains(e.code);
         if (!isTransient || attempt == maxAttempts - 1) {
           return left(mapFunctionsError(e.code, e.message));
